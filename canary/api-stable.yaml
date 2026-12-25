@@ -1,0 +1,71 @@
+# Canary — version stable (v1). Partagé avec api-canary derrière le Service "api".
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-stable
+  namespace: credit
+  labels:
+    app: credit-api
+    track: stable
+spec:
+  replicas: 9
+  selector:
+    matchLabels:
+      app: credit-api
+      track: stable
+  template:
+    metadata:
+      labels:
+        app: credit-api
+        track: stable
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: /metrics
+    spec:
+      serviceAccountName: api
+      securityContext:
+        fsGroup: 10001
+      containers:
+        - name: api
+          image: credit-api:1.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: api-config
+          env:
+            - name: MODEL_VERSION
+              value: v1
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: api-db-secret
+                  key: POSTGRES_PASSWORD
+          volumeMounts:
+            - name: models
+              mountPath: /models
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: models
+          persistentVolumeClaim:
+            claimName: models

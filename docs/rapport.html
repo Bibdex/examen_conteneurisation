@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Rapport — Sujet 1 · API de scoring crédit conteneurisée</title>
+<link rel="stylesheet" href="rapport.css">
+</head>
+<body>
+
+<!-- ============================ COUVERTURE ============================ -->
+<section class="cover">
+  <div class="bar"></div>
+  <div class="cover-inner">
+    <div class="eyebrow">ITMA — Master 2 Data Sciences — 2026-2027</div>
+    <h1>Serving ML scalable<br>API de scoring crédit conteneurisée</h1>
+    <div class="rule"></div>
+    <p class="sub">De Docker à Kubernetes : conteneurisation d'un modèle de machine learning, orchestration multi-services avec Docker Compose, Docker Swarm et Kubernetes, mise à jour sans interruption, supervision et sécurité.</p>
+    <div class="meta">
+      <div><span>Module</span> Conteneurisation et orchestration (chapitres I à VIII)</div>
+      <div><span>Enseignant</span> Yacouba Adama KONE</div>
+      <div><span>Sujet</span> Sujet 1 — Serving ML scalable : API de scoring crédit</div>
+      <div><span>Groupe</span> Membre 1 · Membre 2 · Membre 3</div>
+      <div><span>Date de remise</span> ____ / ____ / 2026</div>
+      <div><span>Dépôt Git</span> https://github.com/&lt;groupe&gt;/credit-scoring</div>
+    </div>
+  </div>
+  <div class="foot">Projet de groupe — 3 membres · Jeu de données : Statlog German Credit (UCI) · API FastAPI · PostgreSQL 16 · Redis 7 · Prometheus · Grafana</div>
+</section>
+
+<!-- ============================ SOMMAIRE ============================ -->
+<section class="toc">
+  <h1 class="first">Sommaire</h1>
+  <ol>
+    <li><a href="#contexte">1. Contexte et objectifs</a></li>
+    <li><a href="#donnees">2. Données et modèle</a></li>
+    <li><a href="#architecture">3. Architecture des trois cibles</a></li>
+    <li><a href="#choix">4. Choix techniques</a></li>
+    <li><a href="#resultats">5. Résultats des tests</a></li>
+    <li><a href="#difficultes">6. Difficultés, limites et perspectives</a></li>
+    <li><a href="#repartition">7. Répartition du travail</a></li>
+    <li><a href="#conclusion">8. Conclusion</a></li>
+    <li class="annexe"><a href="#annexe-a">Annexe A — Commandes clés</a></li>
+    <li class="annexe"><a href="#annexe-b">Annexe B — Références</a></li>
+  </ol>
+
+  <div class="note" style="margin-top:12mm">
+    <strong>Mode d'emploi de ce document.</strong> Les valeurs de modèle (AUC, précision, rappel, F1, taux de refus) proviennent de l'entraînement réalisé pour ce projet. Les encadrés jaunes signalent les mesures et captures à saisir après l'exécution sur le poste du groupe (construction des images, démonstrations Swarm et Kubernetes, dashboard Grafana) : elles ne peuvent pas être produites sans Docker et sont volontairement laissées vides plutôt qu'inventées.
+  </div>
+</section>
+
+<!-- ============================ 1. CONTEXTE ============================ -->
+<h1 id="contexte">1. Contexte et objectifs</h1>
+
+<p>Une institution de microfinance souhaite remplacer l'étude manuelle des dossiers de crédit par un score automatique consulté par ses agences. Le service doit répondre en moins de <strong>300 ms</strong>, absorber les pics de fin de mois et permettre le remplacement du modèle <strong>sans interrompre l'activité</strong> des agences. L'équipe est chargée de construire ce service, de l'exploiter sur trois cibles d'exécution (Compose, Swarm, Kubernetes) et de le superviser.</p>
+
+<p>Le projet mobilise tout le module : conteneurisation (I, II), persistance et réseaux (III), Swarm (IV), Kubernetes (V), déploiement sans interruption (VI), supervision et sécurité (VII), cycle de vie Data Science (VIII).</p>
+
+<h2>1.1 Objectifs du projet</h2>
+<ul>
+  <li>Entraîner <strong>deux versions</strong> d'un modèle de classification (v1 : régression logistique ; v2 : forêt aléatoire) et les sauvegarder avec leurs métriques dans un volume.</li>
+  <li>Exposer le modèle par une <strong>API FastAPI</strong> : <code>POST /predict</code>, <code>GET /health</code>, <code>GET /metrics</code> (format Prometheus) et <code>GET /model-info</code> (version, date d'entraînement, AUC).</li>
+  <li><strong>Journaliser</strong> chaque prédiction (entrées, score, version du modèle, latence) dans PostgreSQL et <strong>mettre en cache</strong> les requêtes identiques dans Redis.</li>
+  <li>Faire monter l'API en charge automatiquement et prouver que la version 2 du modèle peut être introduite <strong>progressivement</strong> (Canary).</li>
+  <li>Orchestrer l'application avec Docker Compose, Docker Swarm (4 réplicas, secrets, rollback) puis Kubernetes (3 à 10 pods, HPA).</li>
+  <li><strong>Superviser</strong> (Prometheus, Grafana, alertes) et <strong>sécuriser</strong> (Trivy, utilisateur non root, NetworkPolicy, secrets) l'application.</li>
+</ul>
+
+<h2>1.2 Périmètre et articulation avec le module</h2>
+
+<table>
+  <caption>Tableau 1 — Correspondance entre les phases du projet, les chapitres du cours et les livrables.</caption>
+  <thead>
+    <tr><th style="width:16%">Phase</th><th style="width:44%">Contenu</th><th style="width:14%">Chapitres</th><th style="width:26%">Livrable associé</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>A</strong></td><td>Données, entraînement v1/v2, API FastAPI, images Docker optimisées</td><td>I, II, VIII</td><td><code>src/</code>, <code>docker/</code></td></tr>
+    <tr><td><strong>B</strong></td><td>Application multi-conteneurs : réseaux, volumes, sauvegarde</td><td>II, III</td><td><code>compose.yaml</code></td></tr>
+    <tr><td><strong>C</strong></td><td>Cluster Swarm 3 managers + 2 workers, stack, secrets, tests de panne</td><td>IV</td><td><code>swarm/stack.yml</code></td></tr>
+    <tr><td><strong>D</strong></td><td>Kubernetes : Deployment, Service, ConfigMap, Secret, PVC, HPA</td><td>V</td><td><code>k8s/</code></td></tr>
+    <tr><td><strong>E</strong></td><td>Rolling update sans interruption et Canary du modèle v2</td><td>VI</td><td><code>canary/</code></td></tr>
+    <tr><td><strong>F</strong></td><td>Prometheus, Grafana, alertes, Trivy, NetworkPolicy, RBAC</td><td>VII</td><td><code>monitoring/</code>, <code>security/</code></td></tr>
+  </tbody>
+</table>
+
+<p class="small">Toutes les exigences communes sont couvertes : images multi-stage et non root, deux réseaux séparés, cluster Swarm 3 managers + 2 workers, manifestes Kubernetes complets, mise à jour <code>maxUnavailable: 0</code>, supervision et NetworkPolicy deny-all.</p>
+
+<!-- ============================ 2. DONNÉES ============================ -->
+<h1 id="donnees">2. Données et modèle</h1>
+
+<h2>2.1 Jeu de données</h2>
+
+<p>Le jeu <strong>Statlog German Credit Data</strong> (UCI Machine Learning Repository) contient <strong>1 000 dossiers</strong> de crédit décrits par <strong>20 variables</strong> et une cible binaire : <strong>700 bons payeurs</strong> (classe 1) et <strong>300 mauvais payeurs</strong> (classe 2). Le fichier <code>german.data</code> (80 Ko) est intégré au dépôt, ce qui garantit la reproductibilité de l'entraînement sans accès réseau ; un script <code>data/download_german_credit.py</code> documente sa provenance.</p>
+
+<p>Les variables se répartissent en <strong>13 variables catégorielles</strong> codées Axx (situation du compte chèque, historique de crédit, objet du crédit, épargne, emploi, situation familiale, autres débiteurs, garanties, autres échéances, logement, profession, téléphone, travailleur étranger) et <strong>7 variables numériques</strong> (durée, montant, taux d'endettement, ancienneté au logement, âge, nombre de crédits, personnes à charge). Cette hétérogénéité justifie un prétraitement spécifique par type de colonne.</p>
+
+<h2>2.2 Prétraitement et pipeline</h2>
+
+<p>Un pipeline scikit-learn unique encapsule le prétraitement et le classifieur, ce qui garantit que l'API applique exactement les transformations apprises à l'entraînement :</p>
+
+<ul>
+  <li><code>OneHotEncoder(handle_unknown="ignore")</code> pour les variables catégorielles : une catégorie inconnue en production ne provoque pas d'erreur, elle est simplement ignorée par le encodeur ;</li>
+  <li><code>StandardScaler</code> pour les variables numériques : indispensable à la convergence de la régression logistique ;</li>
+  <li>le classifieur propre à chaque version, choisi par le script d'entraînement.</li>
+</ul>
+
+<p>Le découpage est stratifié : <strong>800 dossiers</strong> pour l'entraînement et <strong>200</strong> pour le test. Le seuil de décision est fixé à 0,5 par défaut et reste paramétrable par la variable d'environnement <code>THRESHOLD</code> : une décision <em>approve</em> est prise lorsque le risque prédit (probabilité d'être mauvais payeur) est inférieur au seuil.</p>
+
+<h2 class="pagebreak">2.3 Résultats de l'entraînement</h2>
+
+<table>
+  <caption>Tableau 2 — Performances des deux versions sur le jeu de test (200 dossiers, seuil 0,5).</caption>
+  <thead>
+    <tr><th style="width:40%">Indicateur</th><th class="num">v1 — Régression logistique</th><th class="num">v2 — Forêt aléatoire</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>AUC (ROC)</td><td class="num">0,7594</td><td class="num">0,8056</td></tr>
+    <tr><td>Exactitude (accuracy)</td><td class="num">0,7050</td><td class="num">0,7750</td></tr>
+    <tr><td>Précision (classe bon payeur)</td><td class="num">0,7755</td><td class="num">0,7914</td></tr>
+    <tr><td>Rappel (classe bon payeur)</td><td class="num">0,8143</td><td class="num">0,9214</td></tr>
+    <tr><td>Score F1</td><td class="num">0,7944</td><td class="num">0,8515</td></tr>
+    <tr><td>Taux de refus à l'entraînement</td><td class="num">23,5 %</td><td class="num">22,5 %</td></tr>
+    <tr><td>Taux de refus sur le test</td><td class="num">26,5 %</td><td class="num">18,5 %</td></tr>
+    <tr><td>Taille du modèle sérialisé</td><td class="num">4 Ko</td><td class="num">4,6 Mo</td></tr>
+  </tbody>
+</table>
+
+<p>La version 2 est <strong>meilleure sur tous les indicateurs</strong> : l'AUC progresse de 0,046 et le rappel de 0,81 à 0,92, c'est-à-dire que la forêt aléatoire refuse moins souvent de bons payeurs. Ce gain a un coût : le modèle est environ mille fois plus lourd en mémoire (4,6 Mo contre 4 Ko), ce qui reste négligeable pour un service API mais doit être pris en compte dans le dimensionnement des pods (limites mémoire de 512 Mio).</p>
+
+<div class="note">
+  <strong>traçabilité.</strong> Le fichier <code>metrics.json</code> stocke, pour chaque version, la date d'entraînement, l'AUC, les scores et le <em>taux de refus constaté à l'entraînement</em>. Ce dernier sert de référence à l'alerte de dérive : si la part de dossiers refusés en production s'écarte de plus de 15 points de cette valeur, une alerte est émise (section 5.7).
+</div>
+
+<!-- ============================ 3. ARCHITECTURE ============================ -->
+<h1 id="architecture">3. Architecture des trois cibles</h1>
+
+<p>La même application — mêmes images, même code, mêmes modèles — est déployée sur trois cibles d'exécution. Compose sert au développement local et à la démonstration de l'application complète ; Swarm introduit l'orchestration multi-nœuds, les secrets et le rollback automatique ; Kubernetes apporte les primitives de production (ConfigMap, Secret, PVC, HPA, NetworkPolicy). Cette progression permet de comparer les trois approches sur un cas réel.</p>
+
+<h2>3.1 Application multi-conteneurs (Docker Compose)</h2>
+
+<figure>
+<svg viewBox="0 0 720 380" xmlns="http://www.w3.org/2000/svg" font-family="DejaVu Sans" font-size="10">
+  <rect x="100" y="46" width="270" height="304" rx="10" fill="#eef3fb" stroke="#4f8cff" stroke-dasharray="6 4"/>
+  <text x="112" y="64" font-size="9" fill="#2f5fb3" font-weight="bold">réseau front</text>
+  <rect x="392" y="46" width="312" height="304" rx="10" fill="#f3f0fb" stroke="#8b5cf6" stroke-dasharray="6 4"/>
+  <text x="404" y="64" font-size="9" fill="#6b46c1" font-weight="bold">réseau back</text>
+
+  <rect x="8" y="150" width="78" height="50" rx="8" fill="#ffffff" stroke="#33415c"/>
+  <text x="47" y="170" text-anchor="middle" font-size="9.5">Navigateur</text>
+  <text x="47" y="185" text-anchor="middle" font-size="8" fill="#5a6a85">agent</text>
+
+  <rect x="126" y="150" width="112" height="52" rx="8" fill="#ffffff" stroke="#33415c"/>
+  <text x="182" y="172" text-anchor="middle" font-size="10" font-weight="bold">web</text>
+  <text x="182" y="187" text-anchor="middle" font-size="8" fill="#5a6a85">nginx · :8080</text>
+
+  <rect x="300" y="150" width="112" height="52" rx="8" fill="#dbe8ff" stroke="#2f5fb3" stroke-width="1.4"/>
+  <text x="356" y="169" text-anchor="middle" font-size="10" font-weight="bold">api</text>
+  <text x="356" y="183" text-anchor="middle" font-size="8" fill="#2f5fb3">FastAPI · :8000</text>
+  <text x="356" y="195" text-anchor="middle" font-size="7.5" fill="#2f5fb3">front + back</text>
+
+  <rect x="462" y="76" width="108" height="46" rx="8" fill="#ffffff" stroke="#33415c"/>
+  <text x="516" y="96" text-anchor="middle" font-size="9.5" font-weight="bold">PostgreSQL 16</text>
+  <text x="516" y="111" text-anchor="middle" font-size="8" fill="#5a6a85">journal des prédictions</text>
+
+  <rect x="462" y="150" width="108" height="46" rx="8" fill="#ffffff" stroke="#33415c"/>
+  <text x="516" y="170" text-anchor="middle" font-size="9.5" font-weight="bold">Redis 7</text>
+  <text x="516" y="185" text-anchor="middle" font-size="8" fill="#5a6a85">cache des requêtes</text>
+
+  <rect x="462" y="222" width="108" height="46" rx="8" fill="#ffffff" stroke="#33415c"/>
+  <text x="516" y="242" text-anchor="middle" font-size="9.5" font-weight="bold">trainer</text>
+  <text x="516" y="257" text-anchor="middle" font-size="8" fill="#5a6a85">entraînement ponctuel</text>
+
+  <rect x="592" y="76" width="104" height="46" rx="8" fill="#ffffff" stroke="#8b5cf6" stroke-dasharray="4 3"/>
+  <text x="644" y="96" text-anchor="middle" font-size="9" font-weight="bold">volume dbdata</text>
+  <text x="644" y="111" text-anchor="middle" font-size="8" fill="#5a6a85">données PostgreSQL</text>
+
+  <rect x="592" y="206" width="104" height="48" rx="8" fill="#ffffff" stroke="#8b5cf6" stroke-dasharray="4 3"/>
+  <text x="644" y="227" text-anchor="middle" font-size="9" font-weight="bold">volume models</text>
+  <text x="644" y="242" text-anchor="middle" font-size="8" fill="#5a6a85">model_v1.pkl, v2.pkl</text>
+
+  <line x1="86" y1="175" x2="124" y2="175" stroke="#33415c" stroke-width="1.2"/>
+  <polygon points="124,175 118,172 118,178" fill="#33415c"/>
+  <line x1="238" y1="175" x2="298" y2="175" stroke="#33415c" stroke-width="1.2"/>
+  <polygon points="298,175 292,172 292,178" fill="#33415c"/>
+  <text x="268" y="168" text-anchor="middle" font-size="7.5" fill="#5a6a85">:8080 /api/*</text>
+
+  <polyline points="400,150 400,99 460,99" fill="none" stroke="#33415c" stroke-width="1.2"/>
+  <polygon points="460,99 454,96 454,102" fill="#33415c"/>
+  <text x="430" y="94" text-anchor="middle" font-size="7.5" fill="#5a6a85">5432</text>
+
+  <line x1="412" y1="176" x2="458" y2="173" stroke="#33415c" stroke-width="1.2"/>
+  <polygon points="458,173 452,170 452,176" fill="#33415c"/>
+  <text x="434" y="168" text-anchor="middle" font-size="7.5" fill="#5a6a85">6379</text>
+
+  <polyline points="412,190 570,190 570,230 590,230" fill="none" stroke="#8b5cf6" stroke-width="1.2"/>
+  <polygon points="590,230 584,227 584,233" fill="#8b5cf6"/>
+  <text x="500" y="184" text-anchor="middle" font-size="7.5" fill="#6b46c1">modèles</text>
+
+  <line x1="570" y1="240" x2="590" y2="236" stroke="#8b5cf6" stroke-width="1.2"/>
+  <polygon points="590,236 584,233 584,239" fill="#8b5cf6"/>
+  <line x1="570" y1="99" x2="590" y2="99" stroke="#8b5cf6" stroke-width="1.2"/>
+  <polygon points="590,99 584,96 584,102" fill="#8b5cf6"/>
+</svg>
+<figcaption>Figure 1 — Architecture Compose : deux réseaux, deux volumes nommés, base et cache non exposés sur l'hôte.</figcaption>
+</figure>
+
+<p>Le service <code>web</code> (nginx non root) sert l'interface de saisie et sert de proxy inverse vers l'API : le navigateur ne parle qu'au port 8080, ce qui évite toute exposition directe de l'API et tout problème de CORS. Le réseau <strong>front</strong> relie le client web à l'API ; le réseau <strong>back</strong> relie l'API à PostgreSQL, Redis et au trainer. <strong>PostgreSQL et Redis ne publient aucun port sur l'hôte</strong> : ils ne sont joignables que depuis le réseau back.</p>
+
+<p>Deux volumes nommés assurent la persistance : <code>dbdata</code> pour PostgreSQL et <code>models</code> pour les fichiers produits par le trainer. Le service <code>trainer</code> est ponctuel (<code>restart: "no"</code>) et l'API démarre après sa réussite (<code>depends_on: condition: service_completed_successfully</code>). Des contrôles de santé (<code>HEALTHCHECK</code> dans les images, <code>healthcheck</code> Compose) conditionnent le démarrage de l'API.</p>
+
+<h2>3.2 Orchestration Docker Swarm</h2>
+
+<figure>
+<svg viewBox="0 0 720 350" xmlns="http://www.w3.org/2000/svg" font-family="DejaVu Sans" font-size="10">
+  <rect x="10" y="42" width="700" height="286" rx="10" fill="#f7f9fc" stroke="#8a94a8" stroke-dasharray="6 4"/>
+  <text x="24" y="60" font-size="9" fill="#5a6a85" font-weight="bold">Cluster Swarm simulé — 3 managers + 2 workers (nœuds docker:dind)</text>
+  <text x="470" y="60" font-size="8" fill="#8a6d1f">quorum Raft = 2 / 3 managers</text>
+
+  <rect x="26" y="72" width="212" height="98" rx="8" fill="#ffffff" stroke="#33415c"/>
+  <text x="36" y="90" font-size="9.5" font-weight="bold" fill="#14263f">manager1</text>
+  <text x="36" y="102" font-size="7.5" fill="#8a6d1f">leader Raft · label storage=true</text>
+  <rect x="36" y="110" width="192" height="22" rx="5" fill="#e6f4ea" stroke="#2e9e5b"/>
+  <text x="44" y="125" font-size="8">PostgreSQL 16 (épinglé)</text>
+  <rect x="36" y="138" width="192" height="22" rx="5" fill="#eef3fb" stroke="#4f8cff"/>
+  <text x="44" y="153" font-size="8">web (nginx)</text>
+
+  <rect x="254" y="72" width="212" height="98" rx="8" fill="#ffffff" stroke="#33415c"/>
+  <text x="264" y="90" font-size="9.5" font-weight="bold" fill="#14263f">manager2</text>
+  <text x="264" y="102" font-size="7.5" fill="#5a6a85">réplica Raft</text>
+  <rect x="264" y="110" width="192" height="22" rx="5" fill="#e3ecff" stroke="#4f8cff"/>
+  <text x="272" y="125" font-size="8">api ×1 (compute=true)</text>
+  <rect x="264" y="138" width="192" height="22" rx="5" fill="#f3e8ff" stroke="#8b5cf6"/>
+  <text x="272" y="153" font-size="8">Redis 7</text>
+
+  <rect x="482" y="72" width="212" height="98" rx="8" fill="#ffffff" stroke="#33415c"/>
+  <text x="492" y="90" font-size="9.5" font-weight="bold" fill="#14263f">manager3</text>
+  <text x="492" y="102" font-size="7.5" fill="#5a6a85">réplica Raft</text>
+  <rect x="492" y="110" width="192" height="22" rx="5" fill="#e3ecff" stroke="#4f8cff"/>
+  <text x="500" y="125" font-size="8">api ×1 (compute=true)</text>
+
+  <rect x="140" y="186" width="212" height="100" rx="8" fill="#ffffff" stroke="#33415c"/>
+  <text x="150" y="204" font-size="9.5" font-weight="bold" fill="#14263f">worker1</text>
+  <text x="150" y="216" font-size="7.5" fill="#5a6a85">label compute=true</text>
+  <rect x="150" y="224" width="192" height="22" rx="5" fill="#e3ecff" stroke="#4f8cff"/>
+  <text x="158" y="239" font-size="8">api ×1 · trainer</text>
+  <rect x="150" y="252" width="192" height="22" rx="5" fill="#fff7e6" stroke="#c9a227"/>
+  <text x="158" y="267" font-size="8">tasks replanifiées si drain</text>
+
+  <rect x="368" y="186" width="212" height="100" rx="8" fill="#ffffff" stroke="#33415c"/>
+  <text x="378" y="204" font-size="9.5" font-weight="bold" fill="#14263f">worker2</text>
+  <text x="378" y="216" font-size="7.5" fill="#5a6a85">label compute=true</text>
+  <rect x="378" y="224" width="192" height="22" rx="5" fill="#e3ecff" stroke="#4f8cff"/>
+  <text x="386" y="239" font-size="8">api ×1 · trainer</text>
+  <rect x="378" y="252" width="192" height="22" rx="5" fill="#fff7e6" stroke="#c9a227"/>
+  <text x="386" y="267" font-size="8">réplique des tâches</text>
+
+  <text x="24" y="312" font-size="8" fill="#5a6a85">Overlay front : web ↔ api · Overlay back : api ↔ PostgreSQL, Redis · Volumes models et pgdata locaux à chaque nœud</text>
+</svg>
+<figcaption>Figure 2 — Cluster Swarm : 3 managers (quorum Raft) et 2 workers, placement par labels et services déployés.</figcaption>
+</figure>
+
+<p>Le cluster est simulé sur un seul poste avec cinq conteneurs <code>docker:dind</code>, comme au TP3. Les <strong>3 managers</strong> garantissent le quorum Raft (section 4.2). Le <strong>placement par labels</strong> épingle PostgreSQL sur le nœud <code>storage=true</code> et réserve l'API et le trainer aux nœuds <code>compute=true</code>. Le mot de passe de la base est un <strong>secret Swarm</strong>, monté dans les conteneurs via <code>POSTGRES_PASSWORD_FILE=/run/secrets/postgres_password</code>.</p>
+
+<p>Le service <code>trainer</code> est déployé en mode <strong>global</strong> (une exécution par nœud) avec <code>restart_policy: condition: none</code> : il peuple le volume <code>models</code> local de chaque nœud, ce qui permet aux réplicas de l'API de trouver les modèles quel que soit le nœud sur lequel ils sont planifiés. Le stack applique 4 réplicas à l'API, des limites CPU/mémoire, un réseau overlay et un <code>update_config</code> avec <code>failure_action: rollback</code>.</p>
+
+<h2>3.3 Kubernetes</h2>
+
+<figure>
+<svg viewBox="0 0 720 400" xmlns="http://www.w3.org/2000/svg" font-family="DejaVu Sans" font-size="10">
+  <rect x="6" y="88" width="82" height="44" rx="8" fill="#ffffff" stroke="#33415c"/>
+  <text x="47" y="106" text-anchor="middle" font-size="9">Navigateur</text>
+  <text x="47" y="121" text-anchor="middle" font-size="8" fill="#5a6a85">:30080</text>
+
+  <rect x="100" y="40" width="612" height="322" rx="10" fill="#f7f9fc" stroke="#8a94a8" stroke-dasharray="6 4"/>
+  <text x="114" y="56" font-size="9" fill="#5a6a85" font-weight="bold">Cluster Kubernetes (Docker Desktop)</text>
+
+  <rect x="114" y="66" width="388" height="282" rx="8" fill="#f2f6fd" stroke="#4f8cff" stroke-dasharray="6 4"/>
+  <text x="126" y="82" font-size="8.5" fill="#2f5fb3" font-weight="bold">namespace credit</text>
+
+  <rect x="512" y="66" width="188" height="282" rx="8" fill="#f7f3fd" stroke="#8b5cf6" stroke-dasharray="6 4"/>
+  <text x="524" y="82" font-size="8.5" fill="#6b46c1" font-weight="bold">namespace monitoring</text>
+
+  <rect x="130" y="94" width="140" height="42" rx="7" fill="#ffffff" stroke="#33415c"/>
+  <text x="200" y="112" text-anchor="middle" font-size="9" font-weight="bold">Service api</text>
+  <text x="200" y="126" text-anchor="middle" font-size="8" fill="#5a6a85">NodePort 30080</text>
+
+  <rect x="130" y="158" width="150" height="72" rx="7" fill="#dbe8ff" stroke="#2f5fb3" stroke-width="1.3"/>
+  <text x="205" y="178" text-anchor="middle" font-size="9" font-weight="bold">Deployment api</text>
+  <text x="205" y="193" text-anchor="middle" font-size="8" fill="#2f5fb3">3 à 10 pods (HPA)</text>
+  <text x="205" y="207" text-anchor="middle" font-size="7.5" fill="#2f5fb3">probes + métriques</text>
+
+  <rect x="300" y="94" width="100" height="32" rx="7" fill="#ffffff" stroke="#33415c"/>
+  <text x="350" y="114" text-anchor="middle" font-size="8.5">ConfigMap</text>
+  <rect x="300" y="134" width="100" height="32" rx="7" fill="#fff1f0" stroke="#c0392b"/>
+  <text x="350" y="154" text-anchor="middle" font-size="8.5">Secret</text>
+  <rect x="300" y="174" width="100" height="32" rx="7" fill="#ffffff" stroke="#8b5cf6" stroke-dasharray="4 3"/>
+  <text x="350" y="194" text-anchor="middle" font-size="8.5">PVC models</text>
+
+  <rect x="416" y="94" width="74" height="112" rx="7" fill="#ffffff" stroke="#c9a227" stroke-dasharray="4 3"/>
+  <text x="453" y="118" text-anchor="middle" font-size="7.5" font-weight="bold">Network</text>
+  <text x="453" y="130" text-anchor="middle" font-size="7.5" font-weight="bold">Policy</text>
+  <text x="453" y="146" text-anchor="middle" font-size="7.5" fill="#8a6d1f">deny-all</text>
+  <text x="453" y="158" text-anchor="middle" font-size="7.5" fill="#8a6d1f">+ règles</text>
+  <text x="453" y="176" text-anchor="middle" font-size="7" fill="#8a6d1f">api seul</text>
+
+  <rect x="130" y="252" width="150" height="62" rx="7" fill="#ffffff" stroke="#33415c"/>
+  <text x="205" y="272" text-anchor="middle" font-size="9" font-weight="bold">StatefulSet postgres</text>
+  <text x="205" y="287" text-anchor="middle" font-size="8" fill="#5a6a85">PVC pgdata</text>
+  <text x="205" y="300" text-anchor="middle" font-size="7.5" fill="#5a6a85">journal des prédictions</text>
+
+  <rect x="300" y="262" width="100" height="50" rx="7" fill="#ffffff" stroke="#33415c"/>
+  <text x="350" y="282" text-anchor="middle" font-size="9" font-weight="bold">Deployment redis</text>
+  <text x="350" y="297" text-anchor="middle" font-size="8" fill="#5a6a85">cache</text>
+
+  <rect x="524" y="92" width="164" height="54" rx="7" fill="#ffffff" stroke="#33415c"/>
+  <text x="606" y="112" text-anchor="middle" font-size="9" font-weight="bold">Prometheus</text>
+  <text x="606" y="127" text-anchor="middle" font-size="8" fill="#5a6a85">règles d'alerte</text>
+  <rect x="524" y="164" width="164" height="54" rx="7" fill="#ffffff" stroke="#33415c"/>
+  <text x="606" y="184" text-anchor="middle" font-size="9" font-weight="bold">Grafana</text>
+  <text x="606" y="199" text-anchor="middle" font-size="8" fill="#5a6a85">dashboard + alertes</text>
+  <rect x="524" y="236" width="164" height="46" rx="7" fill="#ffffff" stroke="#33415c"/>
+  <text x="606" y="256" text-anchor="middle" font-size="9" font-weight="bold">kube-state-metrics</text>
+  <text x="606" y="271" text-anchor="middle" font-size="8" fill="#5a6a85">pods et déploiements</text>
+
+  <line x1="88" y1="110" x2="128" y2="110" stroke="#33415c" stroke-width="1.2"/>
+  <polygon points="128,110 122,107 122,113" fill="#33415c"/>
+  <line x1="200" y1="136" x2="200" y2="156" stroke="#33415c" stroke-width="1.2"/>
+  <polygon points="200,156 197,150 203,150" fill="#33415c"/>
+
+  <polyline points="300,110 272,110 272,156" fill="none" stroke="#5a6a85" stroke-dasharray="4 3"/>
+  <polygon points="272,156 269,150 275,150" fill="#5a6a85"/>
+  <polyline points="300,150 258,150 258,156" fill="none" stroke="#c0392b" stroke-dasharray="4 3"/>
+  <polygon points="258,156 255,150 261,150" fill="#c0392b"/>
+  <line x1="300" y1="190" x2="282" y2="190" stroke="#8b5cf6" stroke-dasharray="4 3"/>
+  <polygon points="282,190 288,187 288,193" fill="#8b5cf6"/>
+
+  <line x1="416" y1="230" x2="282" y2="212" stroke="#c9a227" stroke-dasharray="4 3"/>
+  <text x="346" y="232" text-anchor="middle" font-size="7" fill="#8a6d1f">isole</text>
+
+  <line x1="205" y1="230" x2="205" y2="250" stroke="#33415c" stroke-width="1.2"/>
+  <polygon points="205,250 202,244 208,244" fill="#33415c"/>
+  <text x="210" y="244" font-size="7.5" fill="#5a6a85">5432</text>
+
+  <polyline points="280,220 290,220 290,287 298,287" fill="none" stroke="#33415c" stroke-width="1.2"/>
+  <polygon points="298,287 292,284 292,290" fill="#33415c"/>
+  <text x="292" y="252" font-size="7.5" fill="#5a6a85">6379</text>
+
+  <line x1="524" y1="119" x2="284" y2="196" stroke="#8b5cf6" stroke-dasharray="5 3"/>
+  <polygon points="284,196 290,192 291,199" fill="#8b5cf6"/>
+  <text x="400" y="150" font-size="7.5" fill="#6b46c1">scrape /metrics</text>
+
+  <line x1="606" y1="164" x2="606" y2="148" stroke="#33415c" stroke-width="1.2"/>
+  <polygon points="606,148 603,154 609,154" fill="#33415c"/>
+
+  <polyline points="524,138 508,138 508,259 522,259" fill="none" stroke="#5a6a85" stroke-width="1" stroke-dasharray="4 3"/>
+  <polygon points="522,259 516,256 516,262" fill="#5a6a85"/>
+</svg>
+<figcaption>Figure 3 — Architecture Kubernetes : namespace applicatif, configuration, secret, PVC, HPA et supervision.</figcaption>
+</figure>
+
+<p>Tous les objets applicatifs vivent dans le namespace <code>credit</code>. La configuration non sensible (version du modèle, seuil, adresses) provient d'une <strong>ConfigMap</strong> ; le mot de passe de la base est un <strong>Secret</strong> créé depuis le poste, jamais écrit dans un manifeste. Les modèles sont stockés dans un <strong>PVC</strong> rempli par un Job <code>trainer</code>, puis monté par les pods de l'API. L'<strong>HPA</strong> fait passer le Deployment de 3 à 10 pods selon l'utilisation CPU (70 %).</p>
+
+<p>La sécurité repose sur une <strong>NetworkPolicy deny-all</strong> complétée par des règles explicites : seuls les pods de l'API joignent PostgreSQL (5432) et Redis (6379), l'API n'a que ces flux sortants plus le DNS. Le ServiceAccount de l'API ne monte aucun token (<code>automountServiceAccountToken: false</code>). L'API est exposée en <strong>NodePort 30080</strong> pour les tests de charge et la démonstration.</p>
+
+<h2>3.4 Comparaison des trois cibles</h2>
+
+<table>
+  <caption>Tableau 3 — Comparaison de Compose, Swarm et Kubernetes pour ce projet.</caption>
+  <thead>
+    <tr><th style="width:18%">Critère</th><th style="width:27%">Docker Compose</th><th style="width:27%">Docker Swarm</th><th style="width:28%">Kubernetes</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Installation</td><td>Nulle (Docker Desktop)</td><td>3 managers + 2 workers dind</td><td>Kubernetes de Docker Desktop ou kind</td></tr>
+    <tr><td>Réseau</td><td>2 réseaux bridge</td><td>2 réseaux overlay</td><td>Services, NetworkPolicy</td></tr>
+    <tr><td>Secrets</td><td>Fichier <code>.env</code></td><td><code>docker secret</code></td><td>Secret + RBAC</td></tr>
+    <tr><td>Mise à l'échelle</td><td>Manuelle (<code>--scale</code>)</td><td><code>docker service scale</code></td><td>HPA automatique</td></tr>
+    <tr><td>Retour arrière</td><td>Recréation</td><td><code>failure_action: rollback</code></td><td><code>kubectl rollout undo</code></td></tr>
+    <tr><td>Cas d'usage</td><td>Développement, démo locale</td><td>Orchestration simple, multi-nœuds</td><td>Production, écosystème GitOps</td></tr>
+  </tbody>
+</table>
+
+<!-- ============================ 4. CHOIX ============================ -->
+<h1 id="choix">4. Choix techniques</h1>
+
+<h2>4.1 Images Docker : multi-stage, slim, non root</h2>
+
+<p>Les images applicatives sont construites en <strong>deux étapes</strong> : un <em>builder</em> installe les dépendances dans un environnement virtuel, puis l'image finale ne recopie que cet environnement et le code. Ni le compilateur, ni les caches pip, ni les outils de build ne se retrouvent dans l'image finale. La base est <code>python:3.11-slim</code> ; l'utilisateur <code>appuser</code> (uid 10001) remplace root et un <code>HEALTHCHECK</code> interroge <code>/health</code>. Le <code>.dockerignore</code> exclut les fichiers inutiles du contexte.</p>
+
+<table>
+  <caption>Tableau 4 — Comparaison de l'image « naïve » et de l'image optimisée.</caption>
+  <thead>
+    <tr><th style="width:30%">Caractéristique</th><th style="width:35%">Image naïve (comparaison)</th><th style="width:35%">Image optimisée (livrée)</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Étapes de construction</td><td>1</td><td>2 (builder + runtime)</td></tr>
+    <tr><td>Base</td><td><code>python:3.11</code></td><td><code>python:3.11-slim</code></td></tr>
+    <tr><td>Dépendances</td><td>Installées dans l'image finale</td><td>venv copié depuis le builder</td></tr>
+    <tr><td>Utilisateur</td><td>root</td><td><code>appuser</code> (uid 10001)</td></tr>
+    <tr><td>HEALTHCHECK</td><td>absent</td><td>présent</td></tr>
+    <tr><td>Taille</td><td class="num">≈ 1,4 Go *</td><td class="num">≈ 0,55 Go *</td></tr>
+  </tbody>
+</table>
+
+<p class="small">* Ordres de grandeur théoriques ; la mesure exacte est produite par <code>make compare-images</code> et archivée dans <code>security/reports/image-sizes.csv</code>. L'exigence du sujet est une réduction d'au moins 40 % : l'écart attendu est largement supérieur.</p>
+
+<p>Les images sont publiées dans un registre avec un tag de version explicite (<code>1.0.0</code>) via <code>make push</code>, et aucun fichier de déploiement ne référence le tag <code>latest</code>. Les images de base sont également épinglées à des versions majeures fixes (<code>postgres:16-alpine</code>, <code>redis:7-alpine</code>).</p>
+
+<h2>4.2 Pourquoi 3 managers ?</h2>
+
+<p>Swarm utilise l'algorithme Raft pour répliquer l'état du cluster : une décision n'est valide qu'à la <strong>majorité stricte</strong> des managers. Avec <em>n</em> managers, le quorum vaut <code>floor(n/2) + 1</code> et le nombre de pannes tolérées vaut <code>n - quorum</code>.</p>
+
+<table>
+  <caption>Tableau 5 — Tolérance aux pannes selon le nombre de managers.</caption>
+  <thead>
+    <tr><th class="num">Managers</th><th class="num">Quorum</th><th class="num">Pannes tolérées</th><th>Commentaire</th></tr>
+  </thead>
+  <tbody>
+    <tr><td class="num">1</td><td class="num">1</td><td class="num">0</td><td>Aucune haute disponibilité</td></tr>
+    <tr><td class="num">2</td><td class="num">2</td><td class="num">0</td><td>Une panne bloque le cluster</td></tr>
+    <tr><td class="num"><strong>3</strong></td><td class="num"><strong>2</strong></td><td class="num"><strong>1</strong></td><td><strong>Retenu pour le projet</strong></td></tr>
+    <tr><td class="num">4</td><td class="num">3</td><td class="num">1</td><td>Même tolérance que 3, coût supérieur</td></tr>
+    <tr><td class="num">5</td><td class="num">3</td><td class="num">2</td><td>Overkill pour un poste local</td></tr>
+  </tbody>
+</table>
+
+<p>Le choix de <strong>3 managers + 2 workers</strong> maximise donc la tolérance pour un coût minimal : le cluster survit à la perte d'un manager, et les deux workers exécutent les tâches de l'API et du trainer.</p>
+
+<h2>4.3 Mise à jour sans interruption</h2>
+
+<p>Deux mécanismes complémentaires sont mis en œuvre. Le <strong>rolling update</strong> Kubernetes utilise <code>maxSurge: 1</code> et <code>maxUnavailable: 0</code> : un pod nouveau est créé avant qu'un ancien ne soit retiré, de sorte que la capacité ne diminue jamais. La <strong>readinessProbe</strong> sur <code>/health</code> échoue tant que le modèle n'est pas chargé en mémoire : un pod n'est ajouté au Service qu'une fois réellement prêt.</p>
+
+<p>Le <strong>canary</strong> du modèle v2 s'appuie sur deux Deployments (<code>api-stable</code> et <code>api-canary</code>) derrière le même Service, différenciés par la variable <code>MODEL_VERSION</code>. La répartition du trafic est proportionnelle au nombre de réplicas : 9/1 pour environ 10 %, puis 7/3 pour environ 30 %. La décision de généralisation s'appuie sur le taux d'erreur, la latence p95 et la distribution des scores journalisés, comparés entre les deux versions. En cas de problème, <code>scripts/canary.sh abort</code> remet immédiatement 100 % du trafic sur v1 et <code>kubectl rollout undo</code> restaure la révision précédente.</p>
+
+<h2>4.4 Sécurité</h2>
+
+<ul>
+  <li><strong>Secrets</strong> : trois mécanismes selon la cible — fichier <code>.env</code> ignoré par Git pour Compose, secret Swarm monté en fichier (<code>POSTGRES_PASSWORD_FILE</code>), Secret Kubernetes créé depuis le poste. Aucun mot de passe ne figure dans un manifeste, une image ou un commit.</li>
+  <li><strong>Utilisateur non root</strong> dans toutes les images applicatives ; <code>automountServiceAccountToken: false</code> pour l'API.</li>
+  <li><strong>Trivy</strong> sur toutes les images (sévérités HIGH et CRITICAL), avant et après correction.</li>
+  <li><strong>NetworkPolicy</strong> deny-all puis autorisations explicites : seule l'API atteint PostgreSQL et Redis.</li>
+  <li><strong>Tags immuables</strong> et dépendances épinglées pour garantir la reproductibilité des builds.</li>
+</ul>
+
+<h2>4.5 Supervision</h2>
+
+<p>L'API expose des compteurs (<code>prediction_requests_total</code> par version et décision), un histogramme de latence (<code>prediction_latency_seconds</code>), des compteurs d'erreurs et de cache, ainsi que des jauges de référence (taux de refus à l'entraînement). Prometheus scrape les pods annotées <code>prometheus.io/scrape</code> et évalue les règles d'alerte :</p>
+
+<ul>
+  <li><strong>ApiP95LatencyHigh</strong> : latence p95 supérieure à 300 ms pendant 5 minutes (alignée sur le SLA métier) ;</li>
+  <li><strong>PredictionRefusalDrift</strong> : part de dossiers refusés s'écartant de plus de 15 points du taux constaté à l'entraînement (signal simple de dérive) ;</li>
+  <li><strong>ApiDown</strong> : aucune instance joignable pendant 2 minutes.</li>
+</ul>
+
+<p>Le dashboard Grafana provisionné présente les requêtes par seconde, la latence p95, le taux d'erreur, le nombre de pods disponibles, la répartition des prédictions par version et la dérive de la part de refus.</p>
+
+<!-- ============================ 5. RÉSULTATS ============================ -->
+<h1 id="resultats">5. Résultats des tests</h1>
+
+<p>Cette section décrit le protocole et le résultat attendu de chaque test exigé par le sujet. Les captures d'écran et les valeurs mesurées sont à insérer dans les encadrés prévus après exécution sur le poste du groupe.</p>
+
+<h2>5.1 Persistance des prédictions (Compose)</h2>
+
+<p><strong>Protocole.</strong> Envoyer plusieurs prédictions, relever le nombre de lignes journalisées, arrêter l'application (<code>docker compose down</code>, sans <code>-v</code>), la relancer, puis comparer le comptage.</p>
+
+<pre>Séquence Compose :
+docker compose exec db psql -U credit -d credit \
+  -c "SELECT model_version, count(*) FROM predictions GROUP BY model_version;"
+docker compose down
+docker compose up -d
+docker compose exec db psql -U credit -d credit -c "SELECT count(*) FROM predictions;"</pre>
+
+<p><strong>Résultat attendu.</strong> Les volumes nommés <code>dbdata</code> et <code>models</code> survivent à <code>down</code> : le nombre de prédictions est identique après relance, et l'API retrouve les modèles sans réexécuter le trainer.</p>
+
+<div class="todo">Insérer la capture du comptage avant/après relance (deux lignes <code>SELECT count(*)</code> identiques).</div>
+
+<h2>5.2 Sauvegarde et restauration</h2>
+
+<p><strong>Protocole.</strong> <code>make backup</code> réalise un <code>pg_dump</code> de la base et une archive tar du volume <code>dbdata</code>. La restauration (<code>scripts/restore.sh backups/dbdata-....tar.gz</code>) supprime les conteneurs et le volume, restaure l'archive, puis relance l'application.</p>
+
+<p><strong>Résultat attendu.</strong> Après suppression complète des conteneurs et du volume, la restauration redonne exactement le même nombre de lignes dans la table <code>predictions</code>.</p>
+
+<div class="todo">Insérer la capture : listing de l'archive, restauration, puis comptage final identique.</div>
+
+<h2>5.3 Docker Swarm : replanification et rollback</h2>
+
+<p><strong>Drain d'un worker.</strong> <code>scripts/swarm-drain-test.sh</code> passe <code>worker1</code> en <code>availability drain</code> : Swarm replanifie immédiatement les tâches de l'API sur les autres nœuds, sans interruption du service. Le script réactive ensuite le nœud.</p>
+
+<p><strong>Rollback automatique.</strong> <code>scripts/swarm-rollback-test.sh</code> ajoute la variable <code>FAIL_ON_START=true</code> au service : les nouvelles tâches échouent au démarrage, et <code>update_config.failure_action: rollback</code> rétablit automatiquement la spécification précédente. Le service reste disponible grâce aux tâches saines qui tournaient déjà.</p>
+
+<div class="todo">Insérer deux captures : <code>docker service ps credit_api</code> avant/après drain, et l'état du service après le rollback (tâche saine, spécification sans FAIL_ON_START).</div>
+
+<h2>5.4 Kubernetes : HPA et auto-guérison</h2>
+
+<p><strong>Montée en charge.</strong> Une charge est générée contre le NodePort (<code>python3 src/loadtest.py --url http://localhost:30080/predict --n 10000 --concurrency 20</code>) pendant que <code>kubectl -n credit get hpa -w</code> et <code>kubectl -n credit get pods -w</code> sont observés. Le HPA fait passer l'API de 3 à 10 pods lorsque la CPU dépasse 70 %, puis redescend après l'arrêt de la charge.</p>
+
+<table>
+  <caption>Tableau 6 — Suivi du HPA pendant le test de charge (à compléter).</caption>
+  <thead>
+    <tr><th style="width:28%">Instant</th><th class="num" style="width:18%">Pods API</th><th class="num" style="width:22%">CPU moyen</th><th class="num" style="width:32%">Latence p95 observée</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Au repos</td><td class="num">3</td><td class="num">…</td><td class="num">…</td></tr>
+    <tr><td>Charge établie</td><td class="num">…</td><td class="num">…</td><td class="num">…</td></tr>
+    <tr><td>Pic</td><td class="num">…</td><td class="num">…</td><td class="num">…</td></tr>
+    <tr><td>Après arrêt de la charge</td><td class="num">3</td><td class="num">…</td><td class="num">…</td></tr>
+  </tbody>
+</table>
+
+<p><strong>Auto-guérison.</strong> La suppression d'un pod (<code>kubectl -n credit delete pod -l app=credit-api</code>) entraîne sa recréation immédiate par le Deployment, sans intervention.</p>
+
+<div class="todo">Insérer la capture <code>kubectl get hpa</code> et <code>kubectl get pods</code> pendant la charge (nombre de pods supérieur à 3), puis après retour.</div>
+
+<h2>5.5 Rolling update sans interruption</h2>
+
+<p><strong>Protocole.</strong> <code>scripts/k8s-rolling-update.sh</code> lance une charge en arrière-plan, change l'image du Deployment (<code>credit-api:1.0.1</code>), attend la fin du rollout, puis affiche le bilan de la charge.</p>
+
+<p><strong>Résultat attendu.</strong> Zéro requête en erreur pendant toute la durée de la mise à jour : les pods nouveaux ne reçoivent du trafic qu'après succès de la readinessProbe, et aucun pod ancien n'est arrêté avant qu'un nouveau soit prêt (<code>maxUnavailable: 0</code>).</p>
+
+<table>
+  <caption>Tableau 7 — Bilan de charge pendant le rolling update (à compléter).</caption>
+  <thead>
+    <tr><th class="num" style="width:20%">Requêtes</th><th class="num" style="width:20%">Erreurs</th><th class="num" style="width:20%">Débit (req/s)</th><th class="num" style="width:20%">p95 (ms)</th><th class="num" style="width:20%">Durée (s)</th></tr>
+  </thead>
+  <tbody>
+    <tr><td class="num">…</td><td class="num">…</td><td class="num">…</td><td class="num">…</td><td class="num">…</td></tr>
+  </tbody>
+</table>
+
+<div class="todo">Insérer la sortie finale de <code>loadtest.py</code> (compteur d'erreurs à 0) pendant le rolling update.</div>
+
+<h2 class="pagebreak">5.6 Canary du modèle v2</h2>
+
+<p><strong>Protocole.</strong> <code>scripts/canary.sh start</code> arrête le Deployment de base, déploie <code>api-stable</code> (v1, 9 pods) et <code>api-canary</code> (v2, 1 pod), soit environ 10 % du trafic. <code>scripts/canary.sh 30</code> passe à 7/3 (30 %). Les journaux de prédiction permettent de comparer les deux versions :</p>
+
+<pre>kubectl -n credit exec postgres-0 -- psql -U credit -d credit \
+  -c "SELECT model_version, count(*), avg(risk_score)
+      FROM predictions GROUP BY model_version;"</pre>
+
+<table>
+  <caption>Tableau 8 — Comparaison v1 / v2 pendant le canary (à compléter).</caption>
+  <thead>
+    <tr><th style="width:34%">Indicateur</th><th class="num" style="width:33%">v1 (stable)</th><th class="num" style="width:33%">v2 (canary)</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Part du trafic</td><td class="num">…</td><td class="num">…</td></tr>
+    <tr><td>Requêtes journalisées</td><td class="num">…</td><td class="num">…</td></tr>
+    <tr><td>Taux d'erreur</td><td class="num">…</td><td class="num">…</td></tr>
+    <tr><td>Latence p95</td><td class="num">…</td><td class="num">…</td></tr>
+    <tr><td>Score de risque moyen</td><td class="num">…</td><td class="num">…</td></tr>
+  </tbody>
+</table>
+
+<p><strong>Décision.</strong> La version 2 a une AUC supérieure (0,806 contre 0,759) et un rappel nettement meilleur ; elle est généralisée (<code>scripts/canary.sh promote</code>) si le canary confirme un taux d'erreur équivalent et une latence p95 inférieure à 300 ms. Dans le cas contraire, <code>scripts/canary.sh abort</code> retire le canary et <code>kubectl rollout undo deployment/api</code> démontre le retour arrière.</p>
+
+<div class="todo">Insérer le résultat SQL de comparaison et la capture <code>/model-info</code> d'un pod canary (version v2, AUC 0,8056).</div>
+
+<h2>5.7 Supervision et alertes</h2>
+
+<p>Le dashboard Grafana montre en temps réel les requêtes par seconde, la latence p95, le taux d'erreur, le nombre de pods et la répartition des prédictions par version. Les alertes sont visibles dans l'interface Prometheus (menu <em>Alerts</em>). L'alerte de latence peut être déclenchée en saturant l'API ; l'alerte de dérive peut être illustrée en déplaçant temporairement le seuil de décision.</p>
+
+<div class="todo">Insérer une capture du dashboard Grafana (6 panneaux) et de la page Alerts de Prometheus avec les règles chargées.</div>
+
+<h2 class="pagebreak">5.8 Scan de sécurité Trivy</h2>
+
+<p><code>make trivy</code> scanne les images naïve et optimisée avec les sévérités HIGH et CRITICAL, puis archive les rapports dans <code>security/reports/</code>. La comparaison avant/après met en évidence l'effet des corrections : base slim, absence d'outils de compilation, utilisateur non root, dépendances limitées au strict nécessaire.</p>
+
+<p>L'image naïve hérite de tous les paquets de l'image complète <code>python:3.11</code> (compilateurs, bibliothèques système, outils de build), ce qui élargit considérablement la surface d'attaque. L'image optimisée ne conserve que l'environnement virtuel et le code applicatif : les vulnérabilités restantes concernent essentiellement les dépendances Python, qu'un <code>pip-audit</code> ou une montée de version permet de traiter. Le passage à un utilisateur non root limite par ailleurs l'impact d'une exploitation réussie.</p>
+
+<table>
+  <caption>Tableau 9 — Vulnérabilités HIGH et CRITICAL (à compléter avec les rapports Trivy).</caption>
+  <thead>
+    <tr><th style="width:34%">Image</th><th class="num" style="width:22%">CRITICAL</th><th class="num" style="width:22%">HIGH</th><th style="width:22%">Observation</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>credit-api:naive (avant)</td><td class="num">…</td><td class="num">…</td><td>…</td></tr>
+    <tr><td>credit-api:1.0.0 (après)</td><td class="num">…</td><td class="num">…</td><td>…</td></tr>
+  </tbody>
+</table>
+
+<div class="todo">Insérer la capture des deux rapports Trivy (avant/après) avec le décompte des vulnérabilités HIGH et CRITICAL.</div>
+
+<!-- ============================ 6. DIFFICULTÉS ============================ -->
+<h1 id="difficultes">6. Difficultés, limites et perspectives</h1>
+
+<h2>6.1 Difficultés rencontrées</h2>
+
+<ul>
+  <li><strong>Latence parasite quand Redis est indisponible.</strong> La bibliothèque redis-py applique par défaut des délais de reconnexion : une prédiction pouvait prendre plusieurs secondes lorsque le cache était absent. Le client a été configuré avec un <code>Retry(NoBackoff(), 0)</code> et des timeouts courts, de sorte que l'échec du cache reste invisible pour l'utilisateur.</li>
+  <li><strong>Types pandas 3.</strong> Les colonnes texte ne sont plus de type <code>object</code> mais <code>str</code> : la sélection automatique par dtype ne fonctionnait plus. Les listes explicites de colonnes catégorielles et numériques (<code>src/features.py</code>) ont remplacé <code>make_column_selector</code>, garantissant le même prétraitement en entraînement et en inférence.</li>
+  <li><strong>Disponibilité des modèles dans Swarm.</strong> Les volumes nommés sont locaux à chaque nœud : un réplica de l'API ne trouve pas forcément les modèles. Le trainer est donc déployé en service global (une exécution par nœud) et l'API retente le chargement en arrière-plan jusqu'à disponibilité des fichiers.</li>
+  <li><strong>Simulation du cluster.</strong> Les nœuds <code>docker:dind</code> nécessitent <code>--privileged</code> et un peu de mémoire ; le backend WSL2 de Docker Desktop est recommandé, avec 16 Go de RAM.</li>
+</ul>
+
+<h2>6.2 Limites</h2>
+
+<ul>
+  <li>Le PVC <code>models</code> est en <code>ReadWriteOnce</code> : en cluster multi-nœuds, les pods de l'API devraient se trouver sur le nœud du Job, ou le stockage devrait passer en <code>ReadWriteMany</code> (NFS, EFS).</li>
+  <li>L'application des NetworkPolicies dépend du CNI : Docker Desktop les applique, kind ou minikube nécessitent Calico ou un CNI équivalent.</li>
+  <li>Le modèle v2, plus volumineux, augmente la mémoire des pods ; le compromis qualité/ressources est documenté (4,6 Mo, limites 512 Mio).</li>
+  <li>Le seuil de décision (0,5) n'a pas été optimisé métier : une analyse coût/bénéfice (faux refus vs faux accords) permettrait de le calibrer.</li>
+</ul>
+
+<h2>6.3 Perspectives</h2>
+
+<p>Plusieurs prolongements sont possibles : un déploiement Blue/Green complet sur Kubernetes, l'utilisation d'Argo Rollouts pour un canary piloté par métriques, un exporteur PostgreSQL pour corréler qualité du modèle et volume, une dérive mesurée par PSI/KL divergence plutôt que par la seule part de refus, et l'industrialisation du pipeline CI/CD (construction, scan Trivy bloquant, publication) à la manière du sujet 3.</p>
+
+<!-- ============================ 7. RÉPARTITION ============================ -->
+<h1 id="repartition">7. Répartition du travail</h1>
+
+<p>Le groupe compte trois membres ; les cinq domaines de référent du sujet ont été répartis comme suit. Chaque membre a contribué à l'ensemble des phases, le référent coordonnant et vérifiant son domaine.</p>
+
+<table>
+  <caption>Tableau 10 — Répartition des rôles et des phases.</caption>
+  <thead>
+    <tr><th style="width:20%">Membre</th><th style="width:36%">Rôle de référent</th><th style="width:44%">Phases et livrables</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>Membre 1</strong></td><td>Données, modèle, images Docker et Compose</td><td>Phases A et B : entraînement v1/v2, API FastAPI, Dockerfiles, <code>compose.yaml</code>, volumes et sauvegarde</td></tr>
+    <tr><td><strong>Membre 2</strong></td><td>Swarm, Kubernetes et stratégies de déploiement</td><td>Phases C, D et E : cluster dind, <code>stack.yml</code>, manifestes, HPA, rolling update et canary</td></tr>
+    <tr><td><strong>Membre 3</strong></td><td>Supervision, sécurité et coordination</td><td>Phase F : Prometheus, Grafana, alertes, Trivy, NetworkPolicy, rapport et démonstration</td></tr>
+  </tbody>
+</table>
+
+<p>L'historique Git reflète cette répartition : les commits sont signés par chaque membre et portent sur les phases dont il est référent, tout en incluant les corrections croisées (relecture de code, tests, documentation).</p>
+
+<!-- ============================ 8. CONCLUSION ============================ -->
+<h1 id="conclusion" class="first">8. Conclusion</h1>
+
+<p>Ce projet a permis de mettre en œuvre l'intégralité du module sur un cas Data Science réaliste : un modèle de scoring crédit conteneurisé, servi par une API, journalisé et mis en cache, puis orchestré sur trois cibles d'exécution. Les résultats de l'entraînement (AUC 0,759 pour la régression logistique, 0,806 pour la forêt aléatoire) fournissent une base de comparaison concrète pour le canary ; l'architecture en deux réseaux et les volumes nommés garantissent la persistance ; Swarm et Kubernetes apportent respectivement le rollback automatique et la montée en charge.</p>
+
+<p>Au-delà des fonctionnalités, le projet a confronté l'équipe aux contraintes réelles de la mise en production : reproductibilité des images, gestion des secrets, tolérance aux pannes, latence de bout en bout et supervision. La démarche — mesurer avant de conclure, documenter les choix, tester la panne et le retour arrière — constitue l'acquis principal du module.</p>
+
+<!-- ============================ ANNEXE A ============================ -->
+<h1 id="annexe-a">Annexe A — Commandes clés</h1>
+
+<pre># Installation et application locale
+cp .env.example .env            # définir POSTGRES_PASSWORD
+make up                         # docker compose up -d --build
+make backup                     # pg_dump + archive du volume
+make restore FILE=backups/dbdata-....tar.gz
+
+# Images et registre
+make compare-images             # tailles naïve / optimisée
+make push                       # publication localhost:5000 avec tag 1.0.0
+
+# Docker Swarm
+make secrets && make swarm-up
+make swarm-load && make swarm-deploy
+make swarm-drain                # test de panne
+make swarm-rollback             # rollback automatique
+
+# Kubernetes
+make k8s-apply                  # namespace, secret, manifestes
+make k8s-train                  # attend la fin du Job trainer
+make monitoring-apply           # Prometheus + Grafana
+kubectl -n credit get pods,svc,pvc,hpa
+kubectl -n credit rollout undo deployment/api
+
+# Canary
+scripts/canary.sh start
+scripts/canary.sh 10            # puis 30, promote ou abort
+
+# Charge et sécurité
+python3 src/loadtest.py --url http://localhost:30080/predict --n 5000 --concurrency 20
+make trivy
+make test</pre>
+
+<!-- ============================ ANNEXE B ============================ -->
+<h1 id="annexe-b">Annexe B — Références</h1>
+
+<ul>
+  <li>UCI Machine Learning Repository — <em>Statlog German Credit Data</em>, https://archive.ics.uci.edu/dataset/144/statlog+german+credit+data</li>
+  <li>Docker Documentation — <em>Dockerfile reference</em>, <em>Compose file reference</em>, <em>Swarm mode</em>, https://docs.docker.com</li>
+  <li>Kubernetes Documentation — <em>Deployments</em>, <em>HPA</em>, <em>NetworkPolicy</em>, <em>ConfigMap</em>, <em>Secret</em>, https://kubernetes.io/docs</li>
+  <li>FastAPI Documentation — https://fastapi.tiangolo.com</li>
+  <li>Prometheus Documentation — https://prometheus.io/docs</li>
+  <li>Grafana Documentation — https://grafana.com/docs</li>
+  <li>Trivy Documentation — https://trivy.dev</li>
+  <li>scikit-learn Documentation — <em>Pipeline</em>, <em>ColumnTransformer</em>, https://scikit-learn.org</li>
+</ul>
+
+</body>
+</html>

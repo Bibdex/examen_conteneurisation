@@ -1,0 +1,149 @@
+# Stack Docker Swarm — Sujet 1 (scoring crédit)
+#
+# Déploiement : scripts/swarm-deploy.sh  (ou docker stack deploy -c swarm/stack.yml credit)
+#
+# Points exigés par le sujet :
+#   * réseau overlay (front / back)
+#   * mot de passe PostgreSQL en secret Swarm (POSTGRES_PASSWORD_FILE)
+#   * 4 réplicas de l'API + limites de ressources
+#   * contrainte de placement : base épinglée sur un nœud "storage"
+#   * update_config avec failure_action: rollback
+#
+# Le trainer est un service global (une exécution par nœud de calcul) :
+# il peuple le volume "models" local de chaque nœud, ainsi les 4 réplicas
+# de l'API trouvent toujours les modèles sur leur nœud.
+
+services:
+  trainer:
+    image: credit-trainer:1.0.0
+    networks:
+      - back
+    volumes:
+      - models:/models
+    environment:
+      THRESHOLD: "0.5"
+    deploy:
+      mode: global
+      restart_policy:
+        condition: none
+      placement:
+        constraints:
+          - node.labels.compute == true
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
+
+  api:
+    image: credit-api:1.0.0
+    networks:
+      - front
+      - back
+    ports:
+      - "8000:8000"
+    environment:
+      MODEL_VERSION: v1
+      THRESHOLD: "0.5"
+      MODEL_DIR: /models
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: credit
+      DB_USER: credit
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      CACHE_HOST: cache
+      CACHE_PORT: "6379"
+    secrets:
+      - postgres_password
+    volumes:
+      - models:/models
+    deploy:
+      replicas: 4
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: start-first
+        failure_action: rollback
+        monitor: 10s
+        max_failure_ratio: 0
+      rollback_config:
+        parallelism: 1
+        order: stop-first
+        failure_action: pause
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
+        reservations:
+          cpus: "0.10"
+          memory: 128M
+      placement:
+        constraints:
+          - node.labels.compute == true
+
+  db:
+    image: postgres:16-alpine
+    networks:
+      - back
+    environment:
+      POSTGRES_DB: credit
+      POSTGRES_USER: credit
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U credit -d credit"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.storage == true
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
+      restart_policy:
+        condition: on-failure
+
+  cache:
+    image: redis:7-alpine
+    networks:
+      - back
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+
+  web:
+    image: credit-web:1.0.0
+    networks:
+      - front
+    ports:
+      - "8080:8080"
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+
+networks:
+  front:
+    driver: overlay
+  back:
+    driver: overlay
+
+volumes:
+  models:
+  pgdata:
+
+secrets:
+  postgres_password:
+    external: true

@@ -1,0 +1,18 @@
+# Contenu inutile au build des images
+.git
+.gitignore
+.env
+.env.*
+secrets/
+backups/
+docs/
+monitoring/
+k8s/
+swarm/
+scripts/
+tests/
+*.md
+!README.md
+**/__pycache__
+**/*.pyc
+.pytest_cache

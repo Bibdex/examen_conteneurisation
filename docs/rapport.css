@@ -1,0 +1,262 @@
+/* Rapport Sujet 1 — mise en page A4 pour WeasyPrint */
+
+@page {
+  size: A4;
+  margin: 22mm 17mm 18mm 17mm;
+  @top-left {
+    content: "ITMA · Master 2 Data Sciences · 2026-2027";
+    font-size: 7.8pt;
+    color: #8a94a8;
+  }
+  @top-right {
+    content: "Examen projet — Conteneurisation et orchestration";
+    font-size: 7.8pt;
+    color: #8a94a8;
+  }
+  @bottom-center {
+    content: counter(page) " / " counter(pages);
+    font-size: 8.2pt;
+    color: #8a94a8;
+  }
+}
+
+@page cover {
+  margin: 0;
+  @top-left { content: none; }
+  @top-right { content: none; }
+  @bottom-center { content: none; }
+}
+
+html {
+  font-family: "DejaVu Sans", sans-serif;
+  font-size: 9.8pt;
+  color: #1c2434;
+}
+
+body { margin: 0; line-height: 1.45; }
+
+h1, h2, h3 { color: #14263f; page-break-after: avoid; }
+
+h1 {
+  font-size: 16pt;
+  margin: 0 0 3.5mm 0;
+  padding-bottom: 2mm;
+  border-bottom: 1.2pt solid #4f8cff;
+  page-break-before: always;
+}
+
+h1.first { page-break-before: avoid; }
+
+h2 {
+  font-size: 12.4pt;
+  margin: 6mm 0 2mm 0;
+}
+
+h3 {
+  font-size: 10.6pt;
+  margin: 4mm 0 1.5mm 0;
+  color: #2b3d5c;
+}
+
+p {
+  margin: 0 0 2.4mm 0;
+  text-align: justify;
+  hyphens: auto;
+}
+
+ul, ol { margin: 0 0 2.6mm 5mm; padding-left: 3mm; }
+li { margin-bottom: 0.9mm; }
+
+strong { color: #14263f; }
+
+/* ---------- Couverture ---------- */
+
+.cover {
+  page: cover;
+  page-break-after: always;
+  height: 297mm;
+  background: #101a2c;
+  color: #ffffff;
+  position: relative;
+}
+
+.cover .bar {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 5mm;
+  height: 297mm;
+  background: #4f8cff;
+}
+
+.cover-inner { padding: 34mm 24mm 0 34mm; }
+
+.cover .eyebrow {
+  font-size: 9pt;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #8fb4ff;
+}
+
+.cover h1 {
+  color: #ffffff;
+  border: none;
+  font-size: 29pt;
+  line-height: 1.16;
+  margin: 7mm 0 0 0;
+  padding: 0;
+  page-break-before: avoid;
+}
+
+.cover .rule {
+  width: 32mm;
+  height: 1.6mm;
+  background: #4f8cff;
+  margin: 6mm 0;
+}
+
+.cover .sub {
+  font-size: 10.8pt;
+  color: #c3cfe4;
+  max-width: 150mm;
+  line-height: 1.55;
+  text-align: left;
+}
+
+.cover .meta { margin-top: 17mm; font-size: 9.4pt; color: #c3cfe4; }
+.cover .meta div { margin-bottom: 3.2mm; }
+.cover .meta span { display: inline-block; width: 36mm; color: #7f93b3; }
+
+.cover .foot {
+  position: absolute;
+  bottom: 16mm;
+  left: 34mm;
+  right: 24mm;
+  font-size: 8.4pt;
+  color: #7f93b3;
+  border-top: 0.5pt solid #2a3a56;
+  padding-top: 4mm;
+}
+
+/* ---------- Sommaire ---------- */
+
+.toc ol { list-style: none; margin: 0; padding: 0; }
+.toc li {
+  margin: 0 0 2.4mm 0;
+  border-bottom: 0.4pt dotted #c9d2e0;
+  padding-bottom: 1.2mm;
+  font-size: 10.2pt;
+}
+.toc a { text-decoration: none; color: #1c2434; }
+.toc a::after {
+  content: leader('.') target-counter(attr(href), page);
+  color: #5a6a85;
+}
+.toc .annexe { font-size: 9.6pt; color: #4a5870; }
+
+/* ---------- Tableaux ---------- */
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 8.4pt;
+  margin: 3mm 0 4mm 0;
+  page-break-inside: avoid;
+}
+
+caption {
+  caption-side: top;
+  text-align: left;
+  font-size: 8.4pt;
+  color: #5a6a85;
+  margin-bottom: 1.5mm;
+}
+
+th {
+  background: #1b2b47;
+  color: #ffffff;
+  font-weight: 600;
+  padding: 2mm 2.2mm;
+  text-align: left;
+}
+
+td {
+  padding: 1.8mm 2.2mm;
+  border-bottom: 0.4pt solid #dfe5ee;
+  vertical-align: top;
+}
+
+tbody tr:nth-child(even) td { background: #f4f7fb; }
+
+.num { text-align: right; }
+
+/* ---------- Figures ---------- */
+
+figure {
+  margin: 4mm 0 5mm 0;
+  page-break-inside: avoid;
+  text-align: center;
+}
+
+figure svg { max-width: 97%; }
+
+figcaption {
+  font-size: 8.3pt;
+  color: #5a6a85;
+  margin-top: 2mm;
+  text-align: center;
+}
+
+/* ---------- Encadrés ---------- */
+
+.note {
+  background: #eef3fb;
+  border-left: 2.2pt solid #4f8cff;
+  padding: 3mm 4mm;
+  margin: 4mm 0;
+  font-size: 9.2pt;
+}
+
+.todo {
+  background: #faf7ec;
+  border: 0.5pt dashed #c9a227;
+  padding: 3mm 4mm;
+  margin: 4mm 0;
+  font-size: 8.9pt;
+  color: #5c4d1f;
+}
+
+.todo::before {
+  content: "À compléter — ";
+  font-weight: 700;
+}
+
+/* ---------- Code ---------- */
+
+pre {
+  font-family: "DejaVu Sans Mono", monospace;
+  font-size: 7.7pt;
+  background: #f4f7fb;
+  border: 0.4pt solid #dbe3ef;
+  border-radius: 1.5mm;
+  padding: 3mm;
+  white-space: pre-wrap;
+  line-height: 1.45;
+  page-break-inside: avoid;
+}
+
+code {
+  font-family: "DejaVu Sans Mono", monospace;
+  font-size: 8.4pt;
+  background: #eef2f8;
+  padding: 0.2mm 0.8mm;
+  border-radius: 0.8mm;
+}
+
+.small { font-size: 8.6pt; color: #5a6a85; }
+
+.cols2 { column-count: 2; column-gap: 8mm; }
+
+.keep { page-break-inside: avoid; }
+
+h2.pagebreak { page-break-before: always; }

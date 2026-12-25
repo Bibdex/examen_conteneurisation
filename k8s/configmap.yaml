@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: api-config
+  namespace: credit
+data:
+  MODEL_VERSION: v1
+  THRESHOLD: "0.5"
+  MODEL_DIR: /models
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  DB_NAME: credit
+  DB_USER: credit
+  CACHE_HOST: redis
+  CACHE_PORT: "6379"

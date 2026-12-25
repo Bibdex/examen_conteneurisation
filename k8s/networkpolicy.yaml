@@ -1,0 +1,116 @@
+# NetworkPolicy — principe : deny-all puis autorisations explicites.
+#
+# 1. default-deny-all : aucune communication entrante ou sortante par défaut.
+# 2. api-ingress      : l'API est atteignable sur 8000 (NodePort + Prometheus).
+# 3. api-egress       : l'API ne peut joindre que PostgreSQL, Redis et le DNS.
+# 4. db-ingress       : seules les pods de l'API joignent PostgreSQL.
+# 5. redis-ingress    : seules les pods de l'API joignent Redis.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: credit
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-ingress
+  namespace: credit
+spec:
+  podSelector:
+    matchLabels:
+      app: credit-api
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8000
+      from:
+        # Le Service est exposé en NodePort : l'API est volontairement publique
+        # sur ce port (client web + outil de charge).
+        - ipBlock:
+            cidr: 0.0.0.0/0
+        # Flux internes au cluster (Prometheus, autres namespaces).
+        - namespaceSelector: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-egress
+  namespace: credit
+spec:
+  podSelector:
+    matchLabels:
+      app: credit-api
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              app: redis
+      ports:
+        - protocol: TCP
+          port: 6379
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: db-ingress
+  namespace: credit
+spec:
+  podSelector:
+    matchLabels:
+      app: postgres
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: credit-api
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis-ingress
+  namespace: credit
+spec:
+  podSelector:
+    matchLabels:
+      app: redis
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: credit-api
+      ports:
+        - protocol: TCP
+          port: 6379

@@ -1,0 +1,47 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-rules
+  namespace: monitoring
+data:
+  credit-api.yml: |
+    groups:
+      - name: credit-api
+        rules:
+          - alert: ApiP95LatencyHigh
+            expr: histogram_quantile(0.95, sum by (le) (rate(prediction_latency_seconds_bucket[5m]))) > 0.3
+            for: 5m
+            labels:
+              severity: warning
+              service: credit-api
+            annotations:
+              summary: "Latence p95 de l'API supérieure à 300 ms"
+              description: "Latence p95 sur 5 minutes : {{ $value | humanizeDuration }} (seuil : 300 ms)"
+
+          - alert: PredictionRefusalDrift
+            expr: |
+              abs(
+                (
+                  sum(rate(prediction_requests_total{decision="refuse"}[1h]))
+                  /
+                  sum(rate(prediction_requests_total[1h]))
+                )
+                - scalar(max(model_training_refusal_rate))
+              ) > 0.15
+            for: 10m
+            labels:
+              severity: warning
+              service: credit-api
+            annotations:
+              summary: "Dérive de la part de dossiers refusés"
+              description: "Écart de {{ $value | humanizePercentage }} par rapport au taux de refus constaté à l'entraînement (seuil : 15 points)"
+
+          - alert: ApiDown
+            expr: up{job="credit-api"} == 0
+            for: 2m
+            labels:
+              severity: critical
+              service: credit-api
+            annotations:
+              summary: "API de scoring indisponible"
+              description: "Aucune instance de l'API n'a été jointe depuis 2 minutes."

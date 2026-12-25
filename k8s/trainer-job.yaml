@@ -1,0 +1,41 @@
+# Job ponctuel : entraîne v1 et v2 puis écrit les modèles dans le PVC "models".
+# Lancer une fois : kubectl -n credit apply -f k8s/trainer-job.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: trainer
+  namespace: credit
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app: credit-trainer
+    spec:
+      restartPolicy: Never
+      securityContext:
+        fsGroup: 10001
+      containers:
+        - name: trainer
+          image: credit-trainer:1.0.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - --data
+            - /data/german.data
+            - --out
+            - /models
+          volumeMounts:
+            - name: models
+              mountPath: /models
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+      volumes:
+        - name: models
+          persistentVolumeClaim:
+            claimName: models

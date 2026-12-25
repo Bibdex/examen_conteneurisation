@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scoring crédit — Agent</title>
+<style>
+  :root { color-scheme: dark; --bg:#0f1420; --card:#171e2e; --line:#26324a; --accent:#4f8cff; --ok:#2ecc71; --ko:#ff5f6d; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:#e8edf7; }
+  header { padding:28px 24px 8px; max-width:960px; margin:0 auto; }
+  header h1 { margin:0 0 6px; font-size:24px; }
+  header p { margin:0; color:#9aa8c2; font-size:14px; }
+  main { max-width:960px; margin:0 auto; padding:16px 24px 64px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px,1fr)); gap:14px; }
+  fieldset { border:1px solid var(--line); border-radius:12px; padding:14px; margin:0 0 14px; background:var(--card); }
+  legend { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:#8fa3c4; padding:0 6px; }
+  label { display:block; font-size:12px; color:#aebbd4; margin:10px 0 4px; }
+  input, select { width:100%; padding:9px 10px; border-radius:8px; border:1px solid var(--line); background:#0d1220; color:#e8edf7; font-size:14px; }
+  input:focus, select:focus { outline:2px solid var(--accent); border-color:transparent; }
+  button { margin-top:8px; width:100%; padding:13px; border:0; border-radius:10px; background:var(--accent); color:#fff; font-size:15px; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.6; cursor:wait; }
+  .result { margin-top:18px; border:1px solid var(--line); border-radius:12px; padding:18px; background:var(--card); }
+  .badge { display:inline-block; padding:4px 12px; border-radius:999px; font-size:13px; font-weight:700; }
+  .approve { background:rgba(46,204,113,.15); color:var(--ok); }
+  .refuse { background:rgba(255,95,109,.15); color:var(--ko); }
+  .meta { margin-top:12px; font-size:13px; color:#9aa8c2; line-height:1.7; }
+  .error { color:var(--ko); font-size:14px; }
+  footer { max-width:960px; margin:0 auto; padding:0 24px 32px; color:#6b7893; font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Scoring crédit — interface agent</h1>
+  <p>Saisissez un dossier : le service renvoie la décision et le score de risque.</p>
+</header>
+<main>
+  <form id="form">
+    <div class="grid" id="fields"></div>
+    <button id="submit" type="submit">Calculer le score</button>
+  </form>
+  <div id="result" class="result" hidden></div>
+</main>
+<footer>Démonstration pédagogique — modèle entraîné sur le jeu Statlog German Credit (UCI). Ne pas utiliser pour une décision réelle.</footer>
+<script>
+const NUMERIC = [
+  ["duration_months", "Durée du crédit (mois)", 24, 1, 120],
+  ["credit_amount", "Montant (DM)", 5000, 1, 10000000],
+  ["installment_rate", "Taux d'endettement (1–4)", 2, 1, 4],
+  ["residence_since", "Ancienneté au logement (années)", 2, 1, 8],
+  ["age", "Âge", 35, 18, 100],
+  ["num_existing_credits", "Crédits existants (1–4)", 1, 1, 4],
+  ["num_dependents", "Personnes à charge (1–2)", 1, 1, 2]
+];
+
+const CATEGORICAL = [
+  ["status_checking_account", "Compte chèque", [
+    ["A11", "< 0 DM"], ["A12", "0 – 200 DM"], ["A13", "≥ 200 DM"], ["A14", "Pas de compte"]]],
+  ["credit_history", "Historique de crédit", [
+    ["A30", "Aucun crédit / tout remboursé"], ["A31", "Tout remboursé à cette banque"],
+    ["A32", "Crédits en cours remboursés"], ["A33", "Retard dans le passé"], ["A34", "Compte critique"]]],
+  ["purpose", "Objet du crédit", [
+    ["A40", "Voiture neuve"], ["A41", "Voiture d'occasion"], ["A42", "Ameublement / équipement"],
+    ["A43", "Radio / télévision"], ["A44", "Électroménager"], ["A45", "Réparations"],
+    ["A46", "Reconversion"], ["A47", "Études"], ["A48", "Autres"], ["A49", "Autres"]]],
+  ["savings_account", "Épargne", [
+    ["A61", "< 100 DM"], ["A62", "100 – 500 DM"], ["A63", "500 – 1000 DM"], ["A64", "≥ 1000 DM"], ["A65", "Inconnu"]]],
+  ["employment_since", "Emploi actuel", [
+    ["A71", "Sans emploi"], ["A72", "< 1 an"], ["A73", "1 – 4 ans"], ["A74", "4 – 7 ans"], ["A75", "≥ 7 ans"]]],
+  ["personal_status_sex", "Situation familiale", [
+    ["A91", "Homme divorcé / séparé"], ["A92", "Femme divorcée / séparée / mariée"],
+    ["A93", "Homme célibataire"], ["A94", "Homme marié / veuf"], ["A95", "Femme célibataire"]]],
+  ["other_debtors", "Autres débiteurs", [
+    ["A101", "Aucun"], ["A102", "Co-emprunteur"], ["A103", "Garant"]]],
+  ["property", "Garanties", [
+    ["A121", "Immobilier"], ["A122", "Épargne / assurance vie"], ["A123", "Voiture ou autre"], ["A124", "Aucune"]]],
+  ["other_installment_plans", "Autres échéances", [
+    ["A141", "Banque"], ["A142", "Magasins"], ["A143", "Aucune"]]],
+  ["housing", "Logement", [
+    ["A151", "Location"], ["A152", "Propriétaire"], ["A153", "Logé gratuitement"]]],
+  ["job", "Profession", [
+    ["A171", "Sans emploi / non qualifié"], ["A172", "Non qualifié résident"],
+    ["A173", "Employé qualifié"], ["A174", "Cadre / indépendant"]]],
+  ["telephone", "Téléphone", [
+    ["A191", "Non"], ["A192", "Oui"]]],
+  ["foreign_worker", "Travailleur étranger", [
+    ["A201", "Oui"], ["A202", "Non"]]]
+];
+
+const groups = [
+  ["Situation financière", ["status_checking_account", "credit_history", "savings_account", "employment_since"]],
+  ["Projet de crédit", ["duration_months", "credit_amount", "purpose", "installment_rate"]],
+  ["Profil", ["personal_status_sex", "age", "residence_since", "other_debtors", "num_existing_credits", "num_dependents", "job"]],
+  ["Garanties", ["property", "other_installment_plans", "housing", "telephone", "foreign_worker"]]
+];
+
+const fields = {};
+for (const [name, label, value, min, max] of NUMERIC) {
+  fields[name] = { kind: "number", label, value, min, max };
+}
+for (const [name, label, options] of CATEGORICAL) {
+  fields[name] = { kind: "select", label, options };
+}
+
+const container = document.getElementById("fields");
+for (const [title, names] of groups) {
+  const fieldset = document.createElement("fieldset");
+  const legend = document.createElement("legend");
+  legend.textContent = title;
+  fieldset.appendChild(legend);
+  for (const name of names) {
+    const f = fields[name];
+    const label = document.createElement("label");
+    label.textContent = f.label;
+    label.htmlFor = name;
+    let input;
+    if (f.kind === "number") {
+      input = document.createElement("input");
+      input.type = "number";
+      input.value = f.value;
+      input.min = f.min;
+      input.max = f.max;
+      input.required = true;
+    } else {
+      input = document.createElement("select");
+      for (const [code, text] of f.options) {
+        const option = document.createElement("option");
+        option.value = code;
+        option.textContent = `${text} (${code})`;
+        input.appendChild(option);
+      }
+    }
+    input.id = name;
+    input.name = name;
+    label.appendChild(input);
+    fieldset.appendChild(label);
+  }
+  container.appendChild(fieldset);
+}
+
+const form = document.getElementById("form");
+const resultBox = document.getElementById("result");
+const submit = document.getElementById("submit");
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  submit.disabled = true;
+  resultBox.hidden = true;
+  const body = {};
+  for (const name of Object.keys(fields)) {
+    const el = document.getElementById(name);
+    body[name] = fields[name].kind === "number" ? Number(el.value) : el.value;
+  }
+  try {
+    const response = await fetch("/api/predict", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    if (!response.ok) {
+      const detail = await response.text();
+      throw new Error(`HTTP ${response.status} — ${detail}`);
+    }
+    const data = await response.json();
+    const badge = data.decision === "approve" ? "accept" : "refuse";
+    resultBox.innerHTML = `
+      <span class="badge ${badge}">${data.decision === "approve" ? "DOSSIER ACCEPTÉ" : "DOSSIER REFUSÉ"}</span>
+      <div class="meta">
+        Score de risque : <strong>${(data.risk_score * 100).toFixed(1)} %</strong>
+        &nbsp;·&nbsp; Probabilité d'être bon payeur : ${(data.probability_good * 100).toFixed(1)} %<br>
+        Modèle : ${data.model_version} &nbsp;·&nbsp; Latence : ${data.latency_ms.toFixed(0)} ms
+        &nbsp;·&nbsp; Réponse ${data.cached ? "issue du cache" : "calculée"}<br>
+        Seuil de décision : 50 % (variable THRESHOLD)
+      </div>`;
+    resultBox.hidden = false;
+  } catch (error) {
+    resultBox.innerHTML = `<span class="error">Erreur : ${error.message}</span>`;
+    resultBox.hidden = false;
+  } finally {
+    submit.disabled = false;
+  }
+});
+</script>
+</body>
+</html>

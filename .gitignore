@@ -1,0 +1,29 @@
+# Secrets et fichiers locaux
+.env
+.env.*
+!.env.example
+secrets/
+
+# Sauvegardes
+backups/
+*.tar.gz
+*.sql
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# Artefacts locaux
+models/
+*.pkl
+
+# Dépôts locaux / examen
+uploads/
+
+# Éditeur
+.idea/
+.vscode/
+.DS_Store

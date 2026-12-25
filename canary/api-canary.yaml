@@ -1,0 +1,71 @@
+# Canary — version v2 (forêt aléatoire). Commence à 0 puis 1 puis 3 pods.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-canary
+  namespace: credit
+  labels:
+    app: credit-api
+    track: canary
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: credit-api
+      track: canary
+  template:
+    metadata:
+      labels:
+        app: credit-api
+        track: canary
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: /metrics
+    spec:
+      serviceAccountName: api
+      securityContext:
+        fsGroup: 10001
+      containers:
+        - name: api
+          image: credit-api:1.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: api-config
+          env:
+            - name: MODEL_VERSION
+              value: v2
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: api-db-secret
+                  key: POSTGRES_PASSWORD
+          volumeMounts:
+            - name: models
+              mountPath: /models
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: models
+          persistentVolumeClaim:
+            claimName: models
